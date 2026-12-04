@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>Video feed</title>
+<style>
+  [hidden] { display: none !important; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { height: 100%; margin: 0; background: #000; color: #fff; overflow: hidden;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+  .feed { position: fixed; inset: 0; overflow-y: scroll; scroll-snap-type: y mandatory;
+    overscroll-behavior-y: contain; scrollbar-width: none; outline: none; }
+  .feed::-webkit-scrollbar { display: none; }
+  .slide { position: relative; height: 100vh; height: 100dvh; scroll-snap-align: start;
+    scroll-snap-stop: always; background: #000; overflow: hidden; }
+  .slide video, .slide iframe { position: absolute; inset: 0; width: 100%; height: 100%;
+    border: 0; background: #000; object-fit: contain; }
+  .slide video.fill { object-fit: cover; }
+  .tap { position: absolute; inset: 0; z-index: 2; }
+  .flash { position: absolute; left: 50%; top: 50%; width: 80px; height: 80px; margin: -40px 0 0 -40px;
+    border-radius: 50%; background: rgba(0,0,0,.5); display: grid; place-items: center;
+    opacity: 0; pointer-events: none; z-index: 3; }
+  .flash.show { animation: flash .5s ease-out; }
+  @keyframes flash { 0% { opacity: 0; transform: scale(.8); } 25% { opacity: 1; transform: scale(1); }
+    100% { opacity: 0; transform: scale(1.1); } }
+  @media (prefers-reduced-motion: reduce) { .flash.show { animation: none; opacity: 1; } }
+  .msg { position: absolute; inset: 0; z-index: 4; display: grid; place-content: center; gap: 14px;
+    padding: 32px; text-align: center; background: #000; color: #bbb; line-height: 1.45; }
+  .msg a { color: #ff6b6b; }
+  .start { position: fixed; inset: 0; z-index: 20; background: #000; display: grid; place-content: center;
+    gap: 14px; padding: 32px; text-align: center; justify-items: center; }
+  .start h1 { margin: 0; font-size: 1.6rem; }
+  .start p { margin: 0; color: #bbb; max-width: 28ch; line-height: 1.45; }
+  button { font: inherit; cursor: pointer; }
+  button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+  .primary { padding: 12px 22px; border: 0; border-radius: 10px; background: #ff4d4d; color: #fff; font-weight: 600; }
+  .ghost { padding: 10px 16px; border: 1px solid rgba(255,255,255,.25); border-radius: 10px; background: transparent; color: #ddd; }
+  .fab { position: fixed; top: calc(12px + env(safe-area-inset-top, 0px)); z-index: 10; width: 44px; height: 44px;
+    border: 0; border-radius: 50%; background: rgba(0,0,0,.5); color: #fff; display: grid; place-items: center; }
+  #soundBtn { right: calc(12px + env(safe-area-inset-right, 0px)); }
+  #statsBtn { right: calc(64px + env(safe-area-inset-right, 0px)); }
+  .sheet { position: fixed; inset: 0; z-index: 30; background: rgba(0,0,0,.6); display: flex; align-items: flex-end; }
+  .panel { width: 100%; max-width: 640px; margin: 0 auto; max-height: 80vh; max-height: 80dvh; overflow-y: auto;
+    background: #181818; border-radius: 16px 16px 0 0; padding: 16px 16px calc(16px + env(safe-area-inset-bottom, 0px)); }
+  .panel-head { display: flex; justify-content: space-between; align-items: center; }
+  .panel h2 { margin: 0; font-size: 1.1rem; }
+  .note { color: #999; font-size: .85rem; margin: 8px 0; }
+  table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+  th, td { text-align: left; padding: 7px 6px; border-bottom: 1px solid rgba(255,255,255,.12); }
+  th { color: #999; font-weight: 600; font-size: .8rem; }
+  .log { font-size: .85rem; color: #bbb; margin-top: 10px; }
+  .log div { padding: 4px 0; border-bottom: 1px dashed rgba(255,255,255,.12); }
+  .actions { display: flex; gap: 8px; margin-top: 14px; }
+</style>
+</head>
+<body>
+<main id="feed" class="feed" aria-label="Video feed"></main>
+
+<div id="start" class="start">
+  <h1 id="startTitle"></h1>
+  <p>Videos play one at a time. Swipe up for the next one.</p>
+  <button id="startBtn" class="primary" type="button">Start watching</button>
+</div>
+
+<button id="statsBtn" class="fab" type="button" aria-label="Show stats" hidden>
+  <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M4 20h3V10H4zm6.5 0h3V4h-3zM17 20h3v-7h-3z"/></svg>
+</button>
+<button id="soundBtn" class="fab" type="button" aria-label="Mute" hidden></button>
+
+<div id="sheet" class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle" hidden>
+  <div class="panel">
+    <div class="panel-head"><h2 id="sheetTitle">Viewing stats</h2><button id="sheetClose" class="ghost" type="button">Close</button></div>
+    <p class="note">Watch time per video, and the wait between stopping one video and starting the next.</p>
+    <table><thead><tr><th>Video</th><th>Watched</th><th>Plays</th></tr></thead><tbody id="statsBody"></tbody></table>
+    <div id="switchLog" class="log"></div>
+    <div class="actions">
+      <button id="saveBtn" class="primary" type="button">Save as text file</button>
+    </div>
+    <p id="sheetStatus" class="note" role="status"></p>
+  </div>
+</div>
+
+<!-- ============================================================
+     EDIT THIS BLOCK. Put your .mp4 files in the same folder as
+     this index.html, then list them below, in the order you want.
+       Local file:   { src: 'clip1.mp4' }   (or just 'clip1.mp4')
+       YouTube:      { youtube: 'https://www.youtube.com/shorts/XXXXXXXXXXX' }
+     Add  title: 'Name'  to any entry to control its name in the stats.
+     File names are case-sensitive: Clip1.mp4 is not clip1.mp4.
+     ============================================================ -->
+
+
+<script>
+const VIDEOS = [
+    { src: "22.mp4" },
+    { src: "27.mp4" },
+    { src: "28.mp4" },
+    { src: "29.mp4" },
+    { src: "32.mp4" },
+    { src: "323.4-LANCE LIZARDI-ED.avi" },
+    { src: "33.mp4" },
+    { src: "35.mp4" },
+    { src: "38.mp4" },
+    { src: "583.6-Tutorial Teaching How to Grill a Steak-ED.avi" },
+    { src: "632.1-Home Invasion-ED.avi" },
+    { src: "651-Woman's Hands Typing 2-ED.avi" },
+    { src: "652.1-Woman In A Photocopier-ED.avi" },
+    { src: "659-People Working In A Small Office-ED.avi" },
+    { src: "685.9-Romantic Happy Couple Showing Love-ED.avi" },
+    { src: "723.1-A Woman Setting Up A Bed With White Duvet And Pillows-ED.avi" },
+    { src: "731.2-Turning On The Robotic Vacuum Cleaner To Sweep The Floor-ED.avi" },
+    { src: "745.1-Top-Down View Of Hands Cutting Tomatoes On Wood Cutting Board-ED.avi" },
+    { src: "775-Female Medical Worker Cleaning Hands-ED.avi" },
+  ];
+
+
+
+  const SETTINGS = {
+    title: 'Video feed',   // shown on the start screen
+    loop: true,            // replay each video until the viewer scrolls on
+    showStats: false,      // true = stats button for everyone. Or open the page with ?stats at the end of the address.
+  };
+</script>
+
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const feed = $('feed'), sheet = $('sheet');
+  const state = { started: false, muted: false, active: -1, slides: [] };
+  document.title = $('startTitle').textContent = SETTINGS.title;
+
+  const ICON = {
+    play: '<svg width="36" height="36" viewBox="0 0 24 24" fill="#fff"><path d="M8 5v14l11-7z"/></svg>',
+    pause: '<svg width="36" height="36" viewBox="0 0 24 24" fill="#fff"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>',
+    on: '<svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M3 9v6h4l5 5V4L7 9zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4z"/></svg>',
+    off: '<svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M3 9v6h4l5 5V4L7 9zm13.6 3 2.4-2.4-1.4-1.4-2.4 2.4-2.4-2.4-1.4 1.4 2.4 2.4-2.4 2.4 1.4 1.4 2.4-2.4 2.4 2.4 1.4-1.4z"/></svg>',
+  };
+
+  // ---------- Parse the VIDEOS list ----------
+  function ytId(s) {
+    s = String(s).trim();
+    if (/^[\w-]{11}$/.test(s)) return s;
+    const m = s.match(/(?:youtube\.com\/(?:watch\?(?:.*&)?v=|live\/|embed\/|shorts\/)|youtu\.be\/)([\w-]{11})/);
+    return m ? m[1] : null;
+  }
+  function parse(item) {
+    if (typeof item === 'string') item = /\.\w{2,4}(\?.*)?$/.test(item) ? { src: item } : { youtube: item };
+    if (item && item.youtube) {
+      const id = ytId(item.youtube);
+      return id ? { kind: 'yt', id, name: item.title || id } : { kind: 'bad', name: String(item.youtube) };
+    }
+    if (item && item.src) return { kind: 'file', src: item.src, name: item.title || item.src.split('/').pop() };
+    return { kind: 'bad', name: JSON.stringify(item) };
+  }
+
+  // ---------- Stats ----------
+  const stats = new Map(), switches = [];
+  let lastStop = null;
+  const fmt = (ms) => { const s = Math.round(ms / 1000), m = Math.floor(s / 60); return m ? `${m}m ${s % 60}s` : `${s}s`; };
+  function recordPlay(s) {
+    const now = performance.now();
+    let st = stats.get(s.id);
+    if (!st) stats.set(s.id, st = { name: s.item.name, ms: 0, plays: 0, start: null });
+    if (st.start != null) return;
+    st.plays++; st.start = now;
+    if (lastStop && lastStop.id !== s.id) {
+      switches.unshift({ from: lastStop.name, to: st.name, gap: now - lastStop.at });
+      switches.length = Math.min(switches.length, 50);
+    }
+    lastStop = null;
+  }
+  function recordStop(s) {
+    const st = stats.get(s.id);
+    if (!st || st.start == null) return;
+    const now = performance.now();
+    st.ms += now - st.start; st.start = null;
+    lastStop = { id: s.id, name: st.name, at: now };
+  }
+  function statsText() {
+    const L = ['Video Interaction Report', 'Generated: ' + new Date().toString(), '', 'VIDEO STATS', '-----------'];
+    if (!stats.size) L.push('(no videos played)');
+    stats.forEach((st) => L.push(`${st.name} - watched ${fmt(st.ms + (st.start != null ? performance.now() - st.start : 0))}, played ${st.plays} time(s)`));
+    L.push('', 'SWITCHES (most recent first)', '----------------------------');
+    if (!switches.length) L.push('(no switches yet)');
+    switches.forEach((e) => L.push(`Waited ${fmt(e.gap)} between "${e.from}" and "${e.to}"`));
+    return L.join('\n');
+  }
+  function renderStats() {
+    const body = $('statsBody'); body.innerHTML = '';
+    stats.forEach((st) => {
+      const tr = body.insertRow();
+      tr.insertCell().textContent = st.name;
+      tr.insertCell().textContent = fmt(st.ms + (st.start != null ? performance.now() - st.start : 0));
+      tr.insertCell().textContent = st.plays;
+    });
+    const log = $('switchLog'); log.innerHTML = '';
+    if (!switches.length) log.innerHTML = '<div>No switches yet.</div>';
+    switches.forEach((e) => { const d = document.createElement('div'); d.textContent = `Waited ${fmt(e.gap)} between "${e.from}" and "${e.to}"`; log.appendChild(d); });
+  }
+  let statsTimer;
+  $('statsBtn').onclick = () => { renderStats(); $('sheetStatus').textContent = ''; sheet.hidden = false; statsTimer = setInterval(renderStats, 1000); $('sheetClose').focus(); };
+  $('sheetClose').onclick = () => { sheet.hidden = true; clearInterval(statsTimer); };
+  sheet.addEventListener('click', (e) => { if (e.target === sheet) $('sheetClose').click(); });
+  $('saveBtn').onclick = () => {
+    const url = URL.createObjectURL(new Blob([statsText()], { type: 'text/plain' }));
+    const a = document.createElement('a'); a.href = url; a.download = 'video-stats.txt';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    $('sheetStatus').textContent = "Download started. Check your browser's downloads.";
+  };
+
+  // ---------- Playback ----------
+  function setMuted(m) {
+    state.muted = m;
+    $('soundBtn').innerHTML = m ? ICON.off : ICON.on;
+    $('soundBtn').setAttribute('aria-label', m ? 'Turn sound on' : 'Mute');
+    const s = state.slides[state.active];
+    if (!s) return;
+    if (s.video) s.video.muted = m;
+    else if (s.ready) m ? s.player.mute() : s.player.unMute();
+  }
+  function play(s) {
+    if (s.video) {
+      s.video.muted = state.muted;
+      const p = s.video.play();
+      if (p && p.catch) p.catch((err) => {            // browser refused sound: fall back to muted playback
+        if (err && err.name === 'NotAllowedError' && !state.muted) { setMuted(true); s.video.play().catch(() => {}); }
+      });
+    } else if (s.ready) {
+      state.muted ? s.player.mute() : s.player.unMute();
+      s.player.playVideo();
+    } else s.wantPlay = true;
+  }
+  function pause(s) {
+    if (s.video) s.video.pause();
+    else { s.wantPlay = false; if (s.ready) s.player.pauseVideo(); }
+  }
+  const playing = (s) => s.video ? !s.video.paused : (s.ready && s.player.getPlayerState() === 1);
+
+  function showMsg(s, text, linkHref) {
+    const m = document.createElement('div'); m.className = 'msg';
+    const p = document.createElement('div'); p.textContent = text; m.appendChild(p);
+    if (linkHref) { const a = document.createElement('a'); a.href = linkHref; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.textContent = 'Watch on YouTube'; m.appendChild(a); }
+    s.el.appendChild(m);
+  }
+
+  // ---------- YouTube (loaded only when a YouTube entry exists) ----------
+  let ytReady;
+  function loadYT() {
+    if (window.YT && YT.Player) return Promise.resolve();
+    return ytReady || (ytReady = new Promise((res, rej) => {
+      window.onYouTubeIframeAPIReady = res;
+      const t = document.createElement('script'); t.src = 'https://www.youtube.com/iframe_api'; t.onerror = rej;
+      document.head.appendChild(t);
+    }));
+  }
+  function ensurePlayer(s) {
+    if (s.iframe) return;
+    s.iframe = true;
+    loadYT().then(() => {
+      const id = s.item.id;
+      const q = new URLSearchParams({ enablejsapi: '1', controls: '0', playsinline: '1', rel: '0', modestbranding: '1',
+        iv_load_policy: '3', fs: '0', disablekb: '1', loop: '1', playlist: id });
+      if (location.origin !== 'null') q.set('origin', location.origin);
+      const f = document.createElement('iframe');
+      f.src = 'https://www.youtube-nocookie.com/embed/' + id + '?' + q;
+      f.allow = 'autoplay; encrypted-media; picture-in-picture';
+      f.referrerPolicy = 'strict-origin-when-cross-origin';   // YouTube needs a referrer or it shows Error 153
+      f.title = s.item.name;
+      s.el.insertBefore(f, s.tap);
+      s.player = new YT.Player(f, { events: {
+        onReady: () => { s.ready = true; if (s.wantPlay && state.active === s.i) play(s); },
+        onStateChange: (e) => { if (e.data === 1) recordPlay(s); else if (e.data === 0 || e.data === 2) recordStop(s); },
+        onError: () => showMsg(s, "YouTube won't play this video here. It may be private, removed, or blocked from embedding.", 'https://www.youtube.com/watch?v=' + id),
+      } });
+    }).catch(() => showMsg(s, "Couldn't load the YouTube player. Check the internet connection."));
+  }
+
+  // ---------- Build slides ----------
+  function build(item, i) {
+    const el = document.createElement('section');
+    el.className = 'slide';
+    const s = { i, item, el, id: 's' + i, ready: false, wantPlay: false };
+    if (item.kind === 'file') {
+      const v = s.video = document.createElement('video');
+      v.src = item.src; v.preload = 'metadata'; v.loop = !!SETTINGS.loop; v.muted = state.muted;
+      v.playsInline = true; v.setAttribute('playsinline', ''); v.setAttribute('webkit-playsinline', '');
+      v.addEventListener('loadedmetadata', () => v.classList.toggle('fill', v.videoHeight > v.videoWidth));
+      v.addEventListener('play', () => recordPlay(s));
+      v.addEventListener('pause', () => recordStop(s));
+      v.addEventListener('ended', () => recordStop(s));
+      v.addEventListener('error', () => showMsg(s, `Couldn't load "${item.src}". Check that the file is in the same folder as index.html and the name matches exactly, including capital letters.`));
+      el.appendChild(v);
+    }
+    s.tap = document.createElement('div'); s.tap.className = 'tap';
+    s.flash = document.createElement('div'); s.flash.className = 'flash';
+    s.tap.addEventListener('click', () => {
+      if (!state.started) return;
+      const was = playing(s);
+      was ? pause(s) : play(s);
+      s.flash.innerHTML = was ? ICON.pause : ICON.play;
+      s.flash.classList.remove('show'); void s.flash.offsetWidth; s.flash.classList.add('show');
+    });
+    el.append(s.tap, s.flash);
+    if (item.kind === 'bad') showMsg(s, `Couldn't read this entry in the VIDEOS list: ${item.name}`);
+    return s;
+  }
+
+  function activate(i) {
+    if (i === state.active) return;
+    const prev = state.slides[state.active];
+    state.active = i;
+    if (prev) pause(prev);
+    state.slides.forEach((s) => {
+      const near = Math.abs(s.i - i) <= 1;
+      if (s.item.kind === 'yt' && near) ensurePlayer(s);
+      if (s.video) s.video.preload = near ? 'auto' : 'metadata';
+    });
+    if (state.started) play(state.slides[i]);
+  }
+
+  // ---------- Init ----------
+  VIDEOS.map(parse).forEach((item, i) => { const s = build(item, i); state.slides.push(s); feed.appendChild(s.el); });
+  if (!state.slides.length) {
+    $('start').hidden = true;
+    const m = document.createElement('div'); m.className = 'msg';
+    m.textContent = 'No videos yet. Open index.html in a text editor and add your video file names to the VIDEOS list.';
+    feed.appendChild(m);
+    return;
+  }
+  setMuted(false);
+  activate(0);
+
+  let raf;
+  feed.addEventListener('scroll', () => {
+    cancelAnimationFrame(raf);
+    raf = requestAnimationFrame(() => activate(Math.round(feed.scrollTop / feed.clientHeight)));
+  }, { passive: true });
+  window.addEventListener('resize', () => { feed.scrollTop = state.active * feed.clientHeight; });
+
+  document.addEventListener('visibilitychange', () => {
+    const s = state.slides[state.active];
+    if (s && state.started && document.hidden) pause(s);
+  });
+
+  $('soundBtn').onclick = () => setMuted(!state.muted);
+  $('startBtn').onclick = () => {
+    state.started = true;
+    $('start').hidden = true;
+    $('soundBtn').hidden = false;
+    $('statsBtn').hidden = !(SETTINGS.showStats || /[?&]stats\b/.test(location.search));
+    feed.focus({ preventScroll: true });
+    play(state.slides[state.active]);
+  };
+})();
+</script>
+</body>
+</html>
